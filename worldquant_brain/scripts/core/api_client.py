@@ -905,6 +905,12 @@ class RetryableBrainClient:
             'ppc': abs(margin / returns) if returns != 0 else 1,
             'expression': alpha.get('expression', ''),
             'name': alpha.get('name', ''),
+            # 2026-08 补充：提交状态字段（供提交/验证流程使用）
+            'stage': alpha.get('stage'),
+            'platform_status': alpha.get('status'),
+            'date_submitted': alpha.get('dateSubmitted'),
+            'grade': alpha.get('grade'),
+            'is_checks': is_data.get('checks', []),
         }
 
     @async_retry(max_attempts=3, delay=1)

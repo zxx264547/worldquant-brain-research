@@ -2,8 +2,8 @@
   "_meta": {
     "version": 1,
     "description": "知识事件日志（insight/anti_pattern/experiment/submit/failure/forum_sync）",
-    "next_id": 24,
-    "updated_at": "2026-06-15T08:11:12.876133"
+    "next_id": 26,
+    "updated_at": "2026-08-16T01:22:35.554860"
   },
   "items": [
     {
@@ -265,6 +265,28 @@
       },
       "confidence": 0.9,
       "created_at": "2026-06-15T08:11:12.876123"
+    },
+    {
+      "id": 24,
+      "event_type": "insight",
+      "source": "ai_decision",
+      "content": {
+        "insight": "2026-08-16平台恢复验证: 模拟引擎+API完全恢复(rank(close) Sharpe 0.67)。本地22条submittable平台检查全部失败——普遍CLUSTER_TEST(6月不存在的新检查)+SELF_CORRELATION失败, shortinterest3方向确认已死。新方向: ai_news_scores(MATRIX 105字段, 用户0-4, coverage 1.0) + ai_factor_transfer(MATRIX 20字段) 竞争极低",
+        "category": "general"
+      },
+      "confidence": 0.9,
+      "created_at": "2026-08-16T01:10:43.130185"
+    },
+    {
+      "id": 25,
+      "event_type": "insight",
+      "source": "ai_decision",
+      "content": {
+        "insight": "ai_news_scores探索: MATRIX类型, 数据可用但median_value字段信号弱(4变体: neg正负向±0.15, pos两向≈0)。negative_score需反向做空。105字段中其余字段(maximum_value/confidence等)未测。结论: 新数据集方向值得继续但median字段不优, 建议换字段批量探索",
+        "category": "general"
+      },
+      "confidence": 0.7,
+      "created_at": "2026-08-16T01:22:35.554848"
     }
   ]
 }

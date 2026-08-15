@@ -1,0 +1,21 @@
+# 飞书 → DSH Agent 桥接 systemd 单元（开机自启示例）
+# 安装：
+#   sudo cp feishu-bridge.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now feishu-bridge
+# 查看日志：
+#   journalctl -u feishu-bridge -f
+[Unit]
+Description=Feishu -> DeepSeek Harness Agent Bridge
+After=network-online.target
+
+[Service]
+Type=simple
+User=zxx
+WorkingDirectory=/home/zxx/worldQuant/tools/feishu_agent_bridge
+ExecStart=/usr/bin/python3 /home/zxx/worldQuant/tools/feishu_agent_bridge/bridge.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
