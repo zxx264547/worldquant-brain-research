@@ -1,0 +1,8 @@
+{
+  "owner_open_ids": ["ou_2cc027cdeb9da18c1bdb5bd45e2e4930"],
+  "allowed_chat_ids": [],
+  "workdir": "/home/zxx/worldQuant",
+  "dsh_profile": "headless",
+  "dsh_extra_patches": ["headless.patch.yml"],
+  "dsh_timeout_sec": 900
+}

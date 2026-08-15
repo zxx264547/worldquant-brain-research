@@ -51,8 +51,12 @@ class BacktestRunner:
         merged = get_settings(**(settings or {}))
         merged["description"] = name or f"bt_{expr_hash}"
 
-        # 2. SQLite去重（含settings，不同neutralization/decay不误判）
+        # 2. JSON去重（含settings，不同neutralization/decay不误判）
         if cached := store.find(expression, merged):
+            # 缓存是 repository 存储格式（status 可能是 'done'，无 error 字段），
+            # 统一转换为结果格式（status='ok'），避免上层误判为错误
+            cached['status'] = 'ok'
+            cached['cached'] = True
             return cached
 
         # 3. 回测

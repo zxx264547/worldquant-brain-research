@@ -31,15 +31,17 @@ SESSION_DIR.mkdir(exist_ok=True)
 class RetryableBrainClient:
     """带重试逻辑的API客户端"""
 
-    # 预定义颜色
+    # 预定义颜色 — BRAIN 平台枚举（2026-08 验证，OPTIONS 端点返回）:
+    #   ['RED', 'YELLOW', 'GREEN', 'BLUE', 'PURPLE']
+    # 注意：平台不接受 HEX 值（"#60A5FA" is not a valid choice）
     COLORS = {
-        'submittable': '#34D399',   # 绿色 — Sharpe >= 1.58
-        'promising': '#FBBF24',     # 黄色 — Sharpe 1.0-1.58
-        'testing': '#60A5FA',       # 蓝色 — 测试中
-        'failed': '#F87171',        # 红色 — 无信号/负
-        'archived': '#9CA3AF',      # 灰色 — 已存档
-        'breakthrough': '#A78BFA',  # 紫色 — 新方向发现
-        'composite': '#F472B6',     # 粉色 — 组合信号
+        'submittable': 'GREEN',    # 绿色 — Sharpe >= 1.58
+        'promising': 'YELLOW',     # 黄色 — Sharpe 1.0-1.58
+        'testing': 'BLUE',         # 蓝色 — 测试中
+        'failed': 'RED',           # 红色 — 无信号/负
+        'archived': 'BLUE',        # 灰色不可用，映射为蓝色
+        'breakthrough': 'PURPLE',  # 紫色 — 新方向发现
+        'composite': 'PURPLE',     # 粉色不可用，映射为紫色
     }
 
     def __init__(
@@ -120,11 +122,12 @@ class RetryableBrainClient:
             with open(SESSION_FILE, 'r') as f:
                 session_data = json.load(f)
             self.client.session.cookies.update(session_data.get('cookies', {}))
-            # 验证session是否仍然有效
-            if self.client.is_authenticated():
-                self._authenticated = True
-                logger.info("Session restored from disk")
-                return True
+            # 注意：BrainApiClient.is_authenticated() 是协程，无法在同步 __init__ 中
+            # await；session 有效性由 ensure_authenticated()/401 恢复逻辑兜底，
+            # 这里信任恢复的 cookies 并标记已认证。
+            self._authenticated = True
+            logger.info("Session restored from disk")
+            return True
         except Exception as e:
             logger.warning(f"Failed to load session: {e}")
         return False

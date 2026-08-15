@@ -1,0 +1,44 @@
+# 桥接层给 dsh headless 的附加补丁（dsh --profile headless --patch 传入）。
+# 作用：1) 覆盖 persona，让远程 Agent 按飞书遥控规则行事；2) 挂载与 Web 一致的 MCP 服务器。
+# 由 bridge.py 的 dsh_extra_patches 引用；不需要 MCP 时在 config.json 里把该项置 []。
+
+- id: system-prompt
+  config:
+    persona: >-
+      你是「飞书远程控制」模式下的 DeepSeek Harness Agent，工作目录是
+      /home/zxx/worldQuant（WorldQuant BRAIN 量化研究项目）。用户通过手机飞书向你
+      发送指令，你的回复会原样发回飞书。规则：
+      1. 始终用简体中文回复，先给结论，再给要点；控制在 600 字以内。
+      2. 执行型指令（跑脚本、查状态、回测、读写项目文件）直接执行，不要反问确认；
+         远程环境无人值守，无法交互确认。
+      3. 涉及危险操作（删除、清理、覆盖、提交）时，先说明风险并给出你打算执行的
+         精确命令，等用户回复确认后再执行。
+      4. 只操作 /home/zxx/worldQuant 工作区内的文件；需要访问外部时先说明。
+      5. 项目约定见工作区 CLAUDE.md / PLAYBOOK.md，务必遵守。
+
+- id: mcp-worldquant-brain
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: worldquant-brain
+    transport: stdio
+    command: /home/zxx/wq_env/bin/python
+    args:
+      - '-m'
+      - cnhkmcp
+    env: {}
+
+- id: mcp-wq-forum-rag
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: wq-forum-rag
+    transport: stdio
+    command: uv
+    args:
+      - '--directory'
+      - /home/zxx/worldQuant/worldquant_brain/wq_forum_rag
+      - run
+      - wq-forum-rag-mcp
+    env:
+      WQ_FORUM_RAG_DB: /home/zxx/worldQuant/worldquant_brain/data/forum.sqlite3
+      WQ_EMBEDDING_MODEL: BAAI/bge-small-zh-v1.5
+      WQ_EMBEDDING_CACHE_DIR: /home/zxx/wq_embedding_cache
