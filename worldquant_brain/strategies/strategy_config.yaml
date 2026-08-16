@@ -52,6 +52,20 @@ strategies:
   - rank(ts_delta({data}, 22))
   - zscore(ts_mean({data}, 66))
   last_tested: '2026-05-12'
+  notes: "analyst4 EPS动量"
+- name: ai_news_scores_longwin
+  priority: 1
+  effectiveness: 0.85
+  datasets:
+  - ai_news_scores
+  templates:
+  - zscore(ts_max(negative_score_minimum_value, 504))
+  - zscore(ts_max(negative_score_average_value, 504))
+  - zscore(ts_max(neutral_score_maximum_value, 504))
+  - zscore(ts_max(negative_score_minimum_value, 504)) + zscore(ts_max(neutral_score_maximum_value, 504))
+  - zscore(ts_max(negative_score_minimum_value, 504)) + zscore(ts_max(neutral_score_maximum_value, 504)) + zscore(ts_max(negative_score_confidence_upper_bound, 504))
+  last_tested: '2026-08-16'
+  notes: "MATRIX新闻情绪, coverage=1.0, 用户0-4竞争极低。2026-08-16验证: 极值字段+504窗口+组合=Sharpe 1.09。模式: negative做多+neutral做多。算子族已测ts_max/ts_min/group/signed_power/rank。窗口单调22→504递增。下一目标: 组合微调+区域变体冲1.58"
 thresholds:
   sharpe_min: 1.58
   fitness_min: 0.5

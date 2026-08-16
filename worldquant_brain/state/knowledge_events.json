@@ -2,8 +2,8 @@
   "_meta": {
     "version": 1,
     "description": "知识事件日志（insight/anti_pattern/experiment/submit/failure/forum_sync）",
-    "next_id": 26,
-    "updated_at": "2026-08-16T01:22:35.554860"
+    "next_id": 27,
+    "updated_at": "2026-08-16T12:56:32.065287"
   },
   "items": [
     {
@@ -287,6 +287,17 @@
       },
       "confidence": 0.7,
       "created_at": "2026-08-16T01:22:35.554848"
+    },
+    {
+      "id": 26,
+      "event_type": "insight",
+      "source": "ai_decision",
+      "content": {
+        "insight": "ai_news_scores完整探索(8批60+表达式): 最佳=combo_min_neu504 zscore(ts_max(neg_score_minimum_value,504))+zscore(ts_max(neutral_score_maximum_value,504)) Sharpe 1.09 fitness 0.74。核心模式: ①极值字段(min/max)>>中位数(median弱) ②窗口单调22→504递增 ③负面做多+neutral做多组合有效 ④算子族拓宽: ts_min(0.87)/group_sector(0.81)/signed_power(0.75)有效但ts_rank/ts_delta换手爆炸。信号灯YELLOW(2/6→5/6族)。距1.58差45%,需组合微调或EUR等区域变体",
+        "category": "general"
+      },
+      "confidence": 0.85,
+      "created_at": "2026-08-16T12:56:32.065275"
     }
   ]
 }

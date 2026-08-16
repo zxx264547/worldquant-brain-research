@@ -1,7 +1,29 @@
 # 当前研究状态
 
 > AI启动时首先读取此文件，了解当前研究进展
-> 最后更新：2026-08-16（框架修复）
+> 最后更新：2026-08-16（平台恢复 + ai_news_scores 新方向探索）
+
+## 🚀 研究进展（2026-08-16 平台恢复后）
+
+**感知输出**（`python worldquant_brain/cli.py perceive`）：
+- total_tested=**175**、best_sharpe=**2.53**、avg_sharpe=0.72、submittable=**22**
+
+**平台状态**：✅ **完全恢复**（认证 OK、模拟引擎 OK，6 月卡 35% 故障消失）
+
+**关键诊断**：本地 22 条 submittable 平台检查**全部失败**——普遍 `CLUSTER_TEST`（新检查项）+ `SELF_CORRELATION`，shortinterest3 方向确认已死。
+
+**新方向：ai_news_scores**（MATRIX 新闻情绪，105 字段，coverage=1.0，用户 0-4 竞争极低）：
+- **最佳**：`combo_min_neu504` = zscore(ts_max(negative_score_minimum_value,504)) + zscore(ts_max(neutral_score_maximum_value,504)) → **Sharpe 1.09**, fitness 0.74
+- 8 批 60+ 表达式探索完成；信号灯 🟡 YELLOW（算子族 2/6 → 5/6）
+- 核心模式：极值字段(min/max) >> median；窗口 22→504 单调递增；negative 做多 + neutral 做多组合有效
+- 策略配置已加入 `strategy_config.yaml`（ai_news_scores_longwin, effectiveness 0.85）
+
+**下一步**（未执行）：
+- 组合微调（权重/三字段变体）冲 1.58
+- EUR/其他区域变体（上次 EUR 因 universe 参数失败，需用 TOPCS1600）
+- 达到 1.2+ 后跑提交检查（competition 极低 → prod_corr 有优势）
+
+---
 
 ## ⚙️ 框架状态（2026-08-16 修复后）
 
