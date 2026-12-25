@@ -180,8 +180,9 @@ class CognitiveLoop:
                 r["dataset"] = dataset
                 results_with_meta.append(r)
 
-            # 写入临时文件
-            results_path = Path("/tmp/cognitive_loop_results.json")
+            # 写入项目内运行时文件（避免依赖 /tmp）
+            results_path = self.root / "worldquant_brain" / "state" / "_runtime" / "cognitive_loop_results.json"
+            results_path.parent.mkdir(parents=True, exist_ok=True)
             results_path.write_text(json.dumps(results_with_meta, indent=2, ensure_ascii=False))
             return str(results_path)
 
@@ -207,23 +208,41 @@ class CognitiveLoop:
     # ═══════════════════════════════════════════
 
     def reflect(self, results: list[dict]) -> dict:
-        """分析一批回测结果，提取insights
+        """分析一批回测结果，提取insights，并同步写入实验记录、研究总账与失败日志
 
         Args:
             results: 回测结果列表，每个元素包含 expression, sharpe, fitness, ppc, margin, turnover
 
         Returns:
-            反思摘要：包含insights、建议的下一步、是否应该进化
+            反思摘要：包含insights、信号灯、round_id、建议的下一步、是否应该进化
         """
         if not results:
             return {"insights": [], "suggestion": "无结果，建议换方向",
                     "should_evolve": False}
 
-        # 基础统计
-        sharpes = [r.get("sharpe", 0) for r in results]
+        from worldquant_brain.engine.ledger import ResearchRound, ledger
+        from worldquant_brain.engine.traffic_light import evaluate_direction
+
+        now = datetime.now()
+        strategy = next((r.get("strategy") for r in results if r.get("strategy")), "unknown")
+        dataset = next((r.get("dataset") for r in results if r.get("dataset")), "")
+
+        error_results = [r for r in results if r.get("status") == "error"]
+        valid_results = [r for r in results if r.get("status") != "error"]
+
+        # 基础统计（排除基础设施报错项；若全部报错则记 0）
+        sharpes = [r.get("sharpe", 0) for r in valid_results] if valid_results else [0.0]
         best_sharpe = max(sharpes)
         avg_sharpe = sum(sharpes) / len(sharpes)
-        pass_count = sum(1 for r in results if self._passes_ppa(r))
+        pass_count = sum(1 for r in valid_results if self._passes_ppa(r))
+
+        # 信号灯评估
+        traffic_light = evaluate_direction(valid_results) if valid_results else {
+            "light": "red",
+            "reason": "本批回测全部出现执行错误",
+            "action": "排查表达式语法或API错误",
+            "dsi": 0.0,
+        }
 
         # 提取insights
         insights = []
@@ -242,55 +261,118 @@ class CognitiveLoop:
                 "confidence": 0.8
             })
 
-        # insight 2: 检测失败模式
-        failures = [r for r in results if r.get("sharpe", 0) < 0.5]
+        # 构建研究总账轮次
+        existing_rounds = ledger.get_rounds(limit=1000)
+        round_id = f"R{len(existing_rounds) + 1:03d}-{now.strftime('%m%d-%H%M%S')}"
+        question = f"{strategy}" + (f" ({dataset})" if dataset else "")
+        round_ = ResearchRound(
+            round_id=round_id,
+            contract_id=strategy,
+            structural_question=question,
+            total_tested=len(results),
+            passed_is=pass_count,
+            infrastructure_failures=len(error_results),
+            decision=traffic_light.get("light", "unknown"),
+            decision_reason=traffic_light.get("reason", ""),
+            started_at=now.isoformat(),
+            finished_at=now.isoformat(),
+        )
+
+        # 记录基础设施错误到 failure_log
+        for r in error_results:
+            ledger.log_failure(round_id, r, "infrastructure")
+
+        # insight 2: 检测失败模式（同步写入反模式追踪器 + failure_log）
+        failures = [r for r in valid_results if r.get("sharpe", 0) < 0.5]
         for r in failures:
+            failure_type = self._classify_failure(r)
             self.tracker.record_failure(
                 r.get("expression", ""),
-                r.get("dataset", ""),
+                r.get("dataset", dataset),
                 r.get("sharpe", 0),
-                self._classify_failure(r)
+                failure_type,
             )
+            ledger.log_failure(round_id, r, failure_type)
+            if failure_type in ("low_fitness", "high_ppc", "low_margin"):
+                round_.quality_failures += 1
+            else:
+                round_.threshold_failures += 1
+            if r.get("sharpe", 0) < 0:
+                round_.closed.append({
+                    "alpha_id": r.get("alpha_id") or r.get("id", ""),
+                    "sharpe": r.get("sharpe", 0),
+                    "reason": failure_type,
+                })
 
-        # insight 3: 发现成功模式
-        successes = [r for r in results if r.get("sharpe", 0) >= 1.0]
+        # insight 3: 发现成功模式，填充 winner / nearline
+        best_winner = None
+        successes = [r for r in valid_results if r.get("sharpe", 0) >= 1.0]
         for r in successes:
+            s_val = r.get("sharpe", 0)
             insights.append({
                 "type": "success_pattern",
                 "content": f"高Sharpe表达式: {r.get('expression', '')[:80]}",
-                "sharpe": r.get("sharpe", 0),
-                "confidence": min(r.get("sharpe", 0) / 1.58, 1.0)
+                "sharpe": s_val,
+                "confidence": min(s_val / 1.58, 1.0)
             })
+            if self._passes_ppa(r) or s_val >= 1.58:
+                if best_winner is None or s_val > best_winner.get("sharpe", 0):
+                    best_winner = r
+            else:
+                round_.nearline.append({
+                    "alpha_id": r.get("alpha_id") or r.get("id", ""),
+                    "sharpe": s_val,
+                    "expression": r.get("expression", "")[:120],
+                })
+
+        if best_winner is not None:
+            round_.winner = {
+                "alpha_id": best_winner.get("alpha_id") or best_winner.get("id", ""),
+                "sharpe": best_winner.get("sharpe", 0),
+                "expression": best_winner.get("expression", ""),
+            }
+
+        suggestion = self._suggest_next(avg_sharpe, best_sharpe, pass_count)
+        round_.next_question = suggestion
+        ledger.save_round(round_)
 
         # 写入知识库
         for ins in insights:
             self.store.record_insight(
                 ins["content"], source="reflect",
                 confidence=ins.get("confidence", 0.5),
-                metadata={"type": ins["type"]}
+                metadata={"type": ins["type"], "round_id": round_id}
             )
 
-        # 记录实验
-        strategy = results[0].get("strategy", "unknown") if results else "unknown"
+        # 记录实验（同步写入 experiments.json 与 knowledge_events.json）
         self.store.record_experiment(strategy, {
+            "dataset": dataset,
+            "round_id": round_id,
             "batch_size": len(results),
-            "best_sharpe": best_sharpe,
+            "valid_count": len(valid_results),
+            "error_count": len(error_results),
+            "best_sharpe": round(best_sharpe, 3),
             "avg_sharpe": round(avg_sharpe, 3),
-            "pass_count": pass_count
+            "pass_count": pass_count,
+            "light": traffic_light.get("light", "unknown"),
         })
 
         # 判断是否应该触发进化
         should_evolve = self._should_evolve()
 
         return {
+            "round_id": round_id,
             "batch_size": len(results),
+            "error_count": len(error_results),
             "best_sharpe": round(best_sharpe, 3),
             "avg_sharpe": round(avg_sharpe, 3),
             "pass_ppa_count": pass_count,
+            "traffic_light": traffic_light,
             "insights": insights,
             "new_anti_patterns": len(failures),
+            "failures_logged": len(failures) + len(error_results),
             "should_evolve": should_evolve,
-            "suggestion": self._suggest_next(avg_sharpe, best_sharpe, pass_count)
+            "suggestion": suggestion,
         }
 
     # ═══════════════════════════════════════════
@@ -331,14 +413,25 @@ class CognitiveLoop:
         if len(effectiveness) >= 3:
             proposals.extend(self._propose_strategy_reorder(effectiveness))
 
-        # 记录进化事件
+        # 记录进化事件 & 持久化 L2 规则修改提议
+        rule_change_ids = []
         if proposals:
+            for p in proposals:
+                if p.get("level") == "L2":
+                    rid = self.store.propose_rule_change(
+                        rule_type=p.get("rule", p.get("type", "unknown")),
+                        old_value=str(p.get("current", "")),
+                        new_value=str(p.get("proposed", "")),
+                        reason=p.get("evidence", ""),
+                    )
+                    rule_change_ids.append(rid)
             self.store._record_event("evolve", "cognitive_loop",
-                                     {"proposals": proposals}, 0.8)
+                                     {"proposals": proposals, "rule_change_ids": rule_change_ids}, 0.8)
 
         return {
             "status": "evolved" if proposals else "no_change",
             "proposals": proposals,
+            "rule_change_ids": rule_change_ids,
             "message": f"生成{len(proposals)}条进化提议" if proposals else "证据不足，暂不进化"
         }
 
@@ -457,7 +550,9 @@ def cli_reflect(results_file: str = None):
     """
     loop = CognitiveLoop()
     if results_file is None or results_file == "auto":
-        results_file = "/tmp/cognitive_loop_results.json"
+        runtime_path = loop.root / "worldquant_brain" / "state" / "_runtime" / "cognitive_loop_results.json"
+        legacy_path = Path("/tmp/cognitive_loop_results.json")
+        results_file = str(runtime_path if runtime_path.exists() or not legacy_path.exists() else legacy_path)
     path = Path(results_file)
     if not path.exists():
         print(json.dumps({"error": f"结果文件不存在: {results_file}",

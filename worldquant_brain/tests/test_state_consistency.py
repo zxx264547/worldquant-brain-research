@@ -155,6 +155,107 @@ def test_clean_tasks_keeps_done_only():
     assert remaining == ["done"]
 
 
+# ─── 5. 闭环状态落盘（experiments / ledger / failure_log / rule_changes）───
+
+def test_record_experiment_populates_experiments_store_and_effectiveness():
+    """record_experiment 必须同时写入 experiments.json，使 strategy_effectiveness 生效"""
+    u = UnifiedKnowledgeStore()
+    u.record_experiment("ai_news_scores_longwin", {
+        "dataset": "ai_news_scores",
+        "batch_size": 8,
+        "best_sharpe": 1.10,
+        "avg_sharpe": 0.78,
+        "pass_count": 0,
+    })
+    exp_items = experiments_store.load()["items"]
+    assert len(exp_items) == 1
+    assert exp_items[0]["strategy"] == "ai_news_scores_longwin"
+    assert exp_items[0]["best_sharpe"] == 1.10
+
+    eff = u._get_strategy_effectiveness()
+    assert "ai_news_scores_longwin" in eff
+    assert eff["ai_news_scores_longwin"]["runs"] == 1
+    assert eff["ai_news_scores_longwin"]["max_best"] == 1.10
+
+
+def test_reflect_writes_experiments_ledger_and_failure_log():
+    """CognitiveLoop.reflect 必须完整落盘 experiments / research_ledger / failure_log"""
+    from worldquant_brain.cognitive_loop import CognitiveLoop
+
+    loop = CognitiveLoop()
+    batch = [
+        {"alpha_id": "A1", "expression": "zscore(ts_max(f1, 504))", "sharpe": 1.65,
+         "fitness": 1.1, "ppc": 0.1, "margin": 0.05, "turnover": 0.02,
+         "strategy": "ai_news_scores_longwin", "dataset": "ai_news_scores", "status": "ok"},
+        {"alpha_id": "A2", "expression": "zscore(ts_mean(f2, 22))", "sharpe": 1.12,
+         "fitness": 0.7, "ppc": 0.2, "margin": 0.03, "turnover": 0.02,
+         "strategy": "ai_news_scores_longwin", "dataset": "ai_news_scores", "status": "ok"},
+        {"alpha_id": "A3", "expression": "rank(f3)", "sharpe": -0.25,
+         "fitness": -0.1, "ppc": 0.6, "margin": 0.001, "turnover": 0.05,
+         "strategy": "ai_news_scores_longwin", "dataset": "ai_news_scores", "status": "ok"},
+        {"expression": "bad_op(f4)", "strategy": "ai_news_scores_longwin",
+         "dataset": "ai_news_scores", "status": "error", "error": "syntax error"},
+    ]
+    ref = loop.reflect(batch)
+    assert ref["round_id"]
+    assert ref["error_count"] == 1
+    assert ref["failures_logged"] == 2  # A3 (low_sharpe) + bad_op (infrastructure)
+    assert ref["traffic_light"]["light"] in ("green", "yellow", "red", "dead")
+
+    # 1) experiments.json 已写入
+    exps = experiments_store.load()["items"]
+    assert len(exps) == 1
+    assert exps[0]["strategy"] == "ai_news_scores_longwin"
+
+    # 2) research_ledger.json 已写入
+    rounds = research_ledger_store.load()["rounds"]
+    assert ref["round_id"] in rounds
+    rd = rounds[ref["round_id"]]
+    assert rd["winner_id"] == "A1"
+    assert rd["nearline_count"] == 1
+    assert rd["closed_count"] == 1
+    assert rd["infrastructure_failures"] == 1
+
+    # 3) failure_log.json 已写入
+    fails = failure_log_store.load()["items"]
+    assert len(fails) == 2
+    fail_types = {f["failure_type"] for f in fails}
+    assert "infrastructure" in fail_types
+    assert "low_sharpe" in fail_types
+
+    # 4) perceive() 可感知 ledger_summary 与 strategy_effectiveness
+    state = loop.perceive()
+    assert state["ledger_summary"]["total_rounds"] == 1
+    assert state["ledger_summary"]["total_failures_logged"] == 2
+    assert "ai_news_scores_longwin" in state["strategy_effectiveness"]
+
+
+def test_evolve_persists_deduplicated_l2_rule_changes():
+    """evolve 产生的 L2 规则修改提议应落盘至 rule_changes.json 且重复调用不产生重复记录"""
+    from worldquant_brain.cognitive_loop import CognitiveLoop
+
+    # 构造 5 个已接受且含 Sharpe < 1.58 的提交样本，触发 L2 阈值提议
+    for i, s in enumerate([1.45, 1.50, 1.60, 1.70, 1.80]):
+        a = _make_alpha(f"expr_sub_{i}", s, status=STATUS_DONE)
+        save_alpha(a)
+    data = alphas_store.load()
+    for entry in data["entries"].values():
+        entry["submit_status"] = "accepted"
+    alphas_store.save()
+
+    loop = CognitiveLoop()
+    res1 = loop.evolve()
+    assert res1["status"] == "evolved"
+    assert len(res1["rule_change_ids"]) == 1
+
+    # 第二次调用应去重，不新增重复 pending 规则
+    res2 = loop.evolve()
+    assert res2["rule_change_ids"] == res1["rule_change_ids"]
+    pending = loop.perceive()["pending_rule_changes"]
+    assert len(pending) == 1
+    assert pending[0]["rule_type"] == "sharpe_min"
+
+
 if __name__ == "__main__":
     # 手动运行入口
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

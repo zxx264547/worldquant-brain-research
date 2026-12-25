@@ -41,6 +41,7 @@ class UnifiedKnowledgeStore:
             "anti_patterns_count": self._count_anti_patterns(),
             "submit_outcomes": self._get_submit_summary(),
             "pending_rule_changes": self._get_pending_rules(),
+            "ledger_summary": self._get_ledger_summary(),
             "last_forum_sync": self._get_last_event_time("forum_sync"),
             "last_evolve": self._get_last_event_time("evolve"),
         }
@@ -105,6 +106,19 @@ class UnifiedKnowledgeStore:
         pending = [r for r in data["items"] if r.get("status") == "proposed"]
         pending.sort(key=lambda x: x.get("created_at", ""), reverse=True)
         return pending[:5]
+
+    def _get_ledger_summary(self) -> dict:
+        try:
+            from worldquant_brain.engine.ledger import ledger
+            return ledger.get_summary()
+        except Exception:
+            return {
+                "total_rounds": 0,
+                "green_rounds": 0,
+                "rounds_with_winner": 0,
+                "total_failures_logged": 0,
+                "failures_by_type": {},
+            }
 
     def _get_last_event_time(self, event_type: str) -> Optional[str]:
         data = knowledge_events_store.load()
@@ -177,9 +191,32 @@ class UnifiedKnowledgeStore:
 
     def record_experiment(self, strategy: str, results_summary: dict,
                           source: str = "cognitive_loop") -> int:
-        """记录实验结果"""
-        content = {"strategy": strategy, **results_summary}
-        confidence = min(results_summary.get("best_sharpe", 0) / 1.58, 1.0)
+        """记录实验结果（同时落盘至 experiments.json 与 knowledge_events.json）"""
+        now = datetime.now().isoformat()
+        exp_data = experiments_store.load()
+        exp_id = exp_data["_meta"]["next_id"]
+        exp_data["items"].append({
+            "id": exp_id,
+            "name": results_summary.get("name") or f"{strategy}_{now[:16]}",
+            "strategy": strategy,
+            "config": {
+                "dataset": results_summary.get("dataset", ""),
+                "source": source,
+                "batch_size": results_summary.get("batch_size", 0),
+                "pass_count": results_summary.get("pass_count", 0),
+                "round_id": results_summary.get("round_id", ""),
+            },
+            "status": "done",
+            "best_sharpe": results_summary.get("best_sharpe", 0),
+            "avg_sharpe": results_summary.get("avg_sharpe", 0),
+            "started_at": results_summary.get("started_at") or now,
+            "finished_at": now,
+        })
+        exp_data["_meta"]["next_id"] = exp_id + 1
+        experiments_store.save()
+
+        content = {"strategy": strategy, "experiment_id": exp_id, **results_summary}
+        confidence = min(max(results_summary.get("best_sharpe", 0), 0) / 1.58, 1.0)
         return self._record_event("experiment", source, content, confidence)
 
     def record_submit_result(self, alpha_id: str, expression: str,
@@ -217,8 +254,14 @@ class UnifiedKnowledgeStore:
     def propose_rule_change(self, rule_type: str, old_value: str,
                             new_value: str, reason: str,
                             evidence_ids: list[int] = None) -> int:
-        """提议规则修改（L2级别，需人工审批）"""
+        """提议规则修改（L2级别，需人工审批；相同待审提议自动去重）"""
         data = rule_changes_store.load()
+        for existing in data["items"]:
+            if (existing.get("status") == "proposed"
+                    and existing.get("rule_type") == rule_type
+                    and str(existing.get("new_value")) == str(new_value)):
+                return existing["id"]
+
         rid = data["_meta"]["next_id"]
         data["items"].append({
             "id": rid,

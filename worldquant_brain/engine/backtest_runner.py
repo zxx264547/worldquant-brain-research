@@ -18,7 +18,7 @@ FORUM_DB = Path(__file__).parent.parent / "data" / "forum.sqlite3"
 
 
 class BacktestRunner:
-    """统一回测执行器 — SQLite去重 + 自动知识沉淀"""
+    """统一回测执行器 — JSON去重 + 自动知识沉淀"""
 
     def __init__(self, client: RetryableBrainClient = None):
         self.client = client or RetryableBrainClient()
@@ -84,7 +84,7 @@ class BacktestRunner:
             "timestamp": datetime.now().isoformat()
         }
 
-        # 3. SQLite存储
+        # 3. JSON 持久化存储
         store.save(result)
 
         # 4. 自动知识沉淀 (Sharpe >= 1.0)

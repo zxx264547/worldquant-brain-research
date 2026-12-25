@@ -33,12 +33,16 @@ async def main():
     tests = config.get("tests",[])
     outfile = config.get("output","batch_results.json")
     prefix = config.get("prefix","BAT")
+    strategy = config.get("strategy", prefix)
+    dataset = config.get("dataset", "")
+    auto_reflect = config.get("auto_reflect", True)
 
     print(f"=== {prefix} ({len(tests)} tests) ===")
     runner = BacktestRunner()
     await runner.init()
     runner.client.set_batch_prefix(prefix)
     results = []
+    all_results = []
 
     for i, t in enumerate(tests):
         settings = {**base, **t.get("settings",{})}
@@ -46,6 +50,10 @@ async def main():
         print(f"[{i+1}/{len(tests)}] {name}", end=" ", flush=True)
         try:
             r = await runner.run(t["expression"], settings=settings, name=name)
+            r.setdefault("strategy", strategy)
+            if dataset or t.get("dataset"):
+                r.setdefault("dataset", t.get("dataset", dataset))
+            all_results.append(r)
             if r.get("status") == "ok":
                 s, f = r["sharpe"], r["fitness"]
                 to = r.get("turnover",0)
@@ -54,8 +62,18 @@ async def main():
                 print(f"S={s:.3f} F={f:.2f} TO={to:.4f} PPC={ppc:.4f} {mark}")
                 results.append(r)
                 with open(outfile,"w") as fh: json.dump(results, fh, indent=2, default=str)
+            else:
+                print(f"ERR: {r.get('error', 'unknown')}")
         except Exception as e:
             print(f"ERR: {e}")
+            all_results.append({
+                "expression": t["expression"],
+                "name": name,
+                "strategy": strategy,
+                "dataset": t.get("dataset", dataset),
+                "status": "error",
+                "error": str(e)[:120],
+            })
         if (i+1) % 5 == 0 and i < len(tests)-1:
             print("  [冷却70s...]")
             await asyncio.sleep(70)
@@ -66,14 +84,26 @@ async def main():
     for r in sorted(ok, key=lambda x: x["sharpe"], reverse=True):
         print(f"  {r.get('name','?'):25s} S={r['sharpe']:.3f}")
 
-    # Auto ingest
+    # Auto ingest to brain_data_scope
     if len(ok) > 0:
         try:
             from worldquant_brain.scripts.brain_data_scope import ingest_from_results, init_db
             db = init_db()
             c = ingest_from_results(db, outfile)
-            print(f"  Ingested {c} records")
-        except: pass
+            print(f"  Ingested {c} records into field_analysis.db")
+        except Exception as e:
+            print(f"  [WARN] brain_data_scope ingest skipped: {e}")
+
+    # Auto reflect: write experiments.json, research_ledger.json, failure_log.json
+    if auto_reflect and all_results:
+        try:
+            from worldquant_brain.cognitive_loop import CognitiveLoop
+            ref = CognitiveLoop().reflect(all_results)
+            light = ref.get("traffic_light", {}).get("light", "?")
+            print(f"  Reflected round={ref.get('round_id')} light={light} "
+                  f"failures_logged={ref.get('failures_logged', 0)} -> {ref.get('suggestion')}")
+        except Exception as e:
+            print(f"  [WARN] auto_reflect skipped: {e}")
     print(f"\nResults: {outfile}")
 
 if __name__ == "__main__":

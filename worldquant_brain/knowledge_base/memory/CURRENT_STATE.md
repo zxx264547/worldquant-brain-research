@@ -1,26 +1,39 @@
 # 当前研究状态
 
 > AI启动时首先读取此文件，了解当前研究进展
-> 最后更新：2026-08-16（平台恢复 + ai_news_scores 新方向探索）
+> 最后更新：2026-12-25（架构清理 + 认知闭环打通 + ai_news_scores 晚间批次归档）
+
+## 🛠️ 框架整理与闭环打通（2026-12-25）
+
+1. **离线分析库合并**：合并根目录 `data/field_analysis.db`（84 条）与 `worldquant_brain/data/field_analysis.db`（61 条）→ 统一至 `worldquant_brain/data/field_analysis.db`（共 **134 条**，找回 73 条遗漏记录），移除根目录冗余 `data/` 与 5 个过期 `__pycache__` 目录。
+2. **配置漂移修复**：`worldquant_brain/config/mcp_config.json` 中 `skills_dir` 更新为 `.agents/skills`；`cognitive_loop.py` 结果文件从 `/tmp` 迁入 `worldquant_brain/state/_runtime/`；清理 `backtest_runner.py` 过期 SQLite 注释。
+3. **认知闭环全面落盘**：
+   - `UnifiedKnowledgeStore.record_experiment()` 同步写入 `state/experiments.json` 与 `knowledge_events.json`（修复 `strategy_effectiveness` 长期为空的问题）。
+   - `CognitiveLoop.reflect()` 自动接入信号灯评估，并将每轮结果写入 `state/research_ledger.json` 与 `state/failure_log.json`；`perceive()` 新增 `ledger_summary`。
+   - `CognitiveLoop.evolve()` 自动持久化 L2 规则修改提议至 `state/rule_changes.json`（含重复提议去重）。
+   - `scripts/batch_backtest.py` 保留错误记录并在批次结束后自动触发 `CognitiveLoop().reflect()`。
+4. **测试覆盖**：`tests/test_state_consistency.py` 新增 3 项闭环一致性测试（共 9 项），全部通过。
+
+---
 
 ## 🚀 研究进展（2026-08-16 平台恢复后）
 
 **感知输出**（`python worldquant_brain/cli.py perceive`）：
-- total_tested=**175**、best_sharpe=**2.53**、avg_sharpe=0.72、submittable=**22**
+- total_tested=**196**（含 2026-08-16 晚间新增 8 条 `ai_news_scores` 变体）、best_sharpe=**2.53**、submittable=**22**
 
 **平台状态**：✅ **完全恢复**（认证 OK、模拟引擎 OK，6 月卡 35% 故障消失）
 
 **关键诊断**：本地 22 条 submittable 平台检查**全部失败**——普遍 `CLUSTER_TEST`（新检查项）+ `SELF_CORRELATION`，shortinterest3 方向确认已死。
 
 **新方向：ai_news_scores**（MATRIX 新闻情绪，105 字段，coverage=1.0，用户 0-4 竞争极低）：
-- **最佳**：`combo_min_neu504` = zscore(ts_max(negative_score_minimum_value,504)) + zscore(ts_max(neutral_score_maximum_value,504)) → **Sharpe 1.09**, fitness 0.74
-- 8 批 60+ 表达式探索完成；信号灯 🟡 YELLOW（算子族 2/6 → 5/6）
+- **最佳**：`w60_min_neu`（`QPGpgQ7G`）= `0.6*zscore(ts_max(negative_score_minimum_value, 504)) + 0.4*zscore(ts_max(neutral_score_maximum_value, 504))` → **Sharpe 1.10**, fitness 0.72；次佳 `combo_d3`（`LLGvJK16`）Sharpe **1.09**, fitness 0.74；三字段 `tri_w604`（`6XpWvQEP`）Sharpe **1.07**
+- EUR 变体已测 2 条（`combo_EUR` -0.03、`nmin_EUR` 0.27），EUR 区域信号显著弱于 USA
+- 9 批 68+ 表达式探索完成；信号灯 🟡 YELLOW（算子族 2/6 → 5/6）
 - 核心模式：极值字段(min/max) >> median；窗口 22→504 单调递增；negative 做多 + neutral 做多组合有效
 - 策略配置已加入 `strategy_config.yaml`（ai_news_scores_longwin, effectiveness 0.85）
 
 **下一步**（未执行）：
-- 组合微调（权重/三字段变体）冲 1.58
-- EUR/其他区域变体（上次 EUR 因 universe 参数失败，需用 TOPCS1600）
+- 继续组合微调/引入其他低竞争数据集（如 `ai_factor_transfer`、新 VECTOR 数据集）冲击 1.58
 - 达到 1.2+ 后跑提交检查（competition 极低 → prod_corr 有优势）
 
 ---

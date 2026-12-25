@@ -27,7 +27,7 @@
   },
   "skills": {
     "enabled": true,
-    "skills_dir": "~/.claude/skills",
+    "skills_dir": ".agents/skills",
     "auto_load": true
   },
   "automation": {
